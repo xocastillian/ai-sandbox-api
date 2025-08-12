@@ -1,0 +1,61 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
+// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+enum ChatRole {
+  user
+  assistant
+  tool
+  system
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Article {
+  id               Int                @id @default(autoincrement())
+  title            String
+  content          String?
+  published        Boolean            @default(false)
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+  ArticleEmbedding ArticleEmbedding[]
+}
+
+// ---- Chat history (per-session) ----
+model ChatSession {
+  id        String        @id @default(cuid())
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+  messages  ChatMessage[]
+}
+
+model ChatMessage {
+  id        String      @id @default(cuid())
+  sessionId String
+  session   ChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  role       ChatRole // 'user' | 'assistant' | 'tool' | 'system'
+  content    String // текст или JSON-строка (для tool)
+  toolCallId String? // опциональная связь с tool_call (от OpenAI)
+  toolName   String? // имя инструмента ('searchArticles', ...)
+
+  createdAt DateTime @default(now())
+
+  @@index([sessionId, createdAt])
+}
+
+model ArticleEmbedding {
+  articleId Int                   @id @map("article_id")
+  article   Article               @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  embedding Unsupported("vector")
+
+  @@map("article_embeddings")
+}
