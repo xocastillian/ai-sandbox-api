@@ -23,7 +23,9 @@ export type ToolName =
   | 'getLatestArticles'
   | 'getArticleById'
   | 'searchArticles'
-  | 'createArticle';
+  | 'createArticle'
+  | 'updateArticle'
+  | 'deleteArticle';
 
 export type ArticleRow = {
   id: number;

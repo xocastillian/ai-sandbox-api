@@ -20,8 +20,32 @@ export const CreateArticleArgs = z.object({
   published: z.boolean().optional(),
 });
 
+export const UpdateArticleArgs = z
+  .object({
+    id: z.number().int().positive(),
+    title: z.string().min(1).max(200).optional(),
+    content: z.string().min(1).optional(),
+    published: z.boolean().optional(),
+  })
+  .refine(
+    (d) =>
+      d.title !== undefined ||
+      d.content !== undefined ||
+      d.published !== undefined,
+    { message: 'At least one of title/content/published must be provided' },
+  );
+
+export const DeleteArticleArgs = z.object({
+  id: z.number().int().positive(),
+});
+
 export function parseToolArgs(name: ToolName, raw: string | null | undefined) {
   let data: unknown;
+  try {
+    data = raw ? JSON.parse(raw) : {};
+  } catch {
+    data = {};
+  }
   try {
     data = raw ? JSON.parse(raw) : {};
   } catch {
@@ -36,5 +60,12 @@ export function parseToolArgs(name: ToolName, raw: string | null | undefined) {
       return SearchArgs.parse(data);
     case 'createArticle':
       return CreateArticleArgs.parse(data);
+    case 'updateArticle':
+      return UpdateArticleArgs.parse(data);
+    case 'deleteArticle':
+      return DeleteArticleArgs.parse(data);
+
+    default:
+      return data;
   }
 }

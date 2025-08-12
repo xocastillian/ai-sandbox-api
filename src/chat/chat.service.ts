@@ -7,10 +7,12 @@ import { system } from 'src/constants';
 import { SearchHit, ToolName } from 'src/types';
 import {
   CreateArticleArgs,
+  DeleteArticleArgs,
   GetByIdArgs,
   GetLatestArgs,
   parseToolArgs,
   SearchArgs,
+  UpdateArticleArgs,
 } from 'src/schemas/schemas';
 import {
   ChatCompletionMessageParam,
@@ -136,6 +138,7 @@ export class ChatService {
         },
       },
     },
+
     {
       type: 'function',
       function: {
@@ -164,6 +167,7 @@ export class ChatService {
         },
       },
     },
+
     {
       type: 'function',
       function: {
@@ -178,6 +182,39 @@ export class ChatService {
             published: { type: 'boolean' },
           },
           required: ['title', 'content'],
+        },
+      },
+    },
+
+    {
+      type: 'function',
+      function: {
+        name: 'updateArticle',
+        description:
+          'Обновить статью по id. Передай одно или несколько полей: title, content, published.',
+        parameters: {
+          type: 'object',
+          properties: {
+            id: { type: 'integer', minimum: 1 },
+            title: { type: 'string', minLength: 1, maxLength: 200 },
+            content: { type: 'string', minLength: 1 },
+            published: { type: 'boolean' },
+          },
+          required: ['id'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'deleteArticle',
+        description: 'Удалить статью по id.',
+        parameters: {
+          type: 'object',
+          properties: {
+            id: { type: 'integer', minimum: 1 },
+          },
+          required: ['id'],
         },
       },
     },
@@ -209,6 +246,7 @@ export class ChatService {
 
         return JSON.stringify(rows); // Преобразуем в строку для role:'tool'; без JSON.stringify модель не увидит данные.
       }
+
       case 'getArticleById': {
         const { id } = GetByIdArgs.parse(args); // Валидируем id; без этого возможны NaN/строки/отрицательные значения.
         const row = await this.db.article.findUnique({
@@ -226,6 +264,7 @@ export class ChatService {
 
         return JSON.stringify(row ?? null); // Явно возвращаем null, если не найдено; без этого модель получит undefined и может сломать формат.
       }
+
       case 'searchArticles': {
         const { query, limit } = SearchArgs.parse(args);
         const hits = await this.embeddings.search(query, limit ?? 5);
@@ -236,6 +275,7 @@ export class ChatService {
         }));
         return JSON.stringify(trimmed);
       }
+
       case 'createArticle': {
         const { title, content, published } = CreateArticleArgs.parse(args);
         const row = await this.db.article.create({
@@ -266,6 +306,72 @@ export class ChatService {
         }
 
         return JSON.stringify(row);
+      }
+
+      case 'updateArticle': {
+        const { id, title, content, published } = UpdateArticleArgs.parse(args);
+
+        const data: Record<string, unknown> = {};
+        if (title !== undefined) data.title = title;
+        if (content !== undefined) data.content = content;
+        if (published !== undefined) data.published = published;
+
+        if (Object.keys(data).length === 0) {
+          return JSON.stringify({ error: 'NO_FIELDS' });
+        }
+
+        const row = await this.db.article.update({
+          where: { id },
+          data,
+          select: {
+            id: true,
+            title: true,
+            content: true,
+            published: true,
+            createdAt: true,
+            updatedAt: true,
+          },
+        });
+
+        if (title !== undefined || content !== undefined) {
+          const textForEmbedding =
+            `${row.title}\n\n${row.content ?? ''}`.trim();
+          if (textForEmbedding) {
+            try {
+              await this.embeddings.upsertArticle(row.id, textForEmbedding);
+            } catch (err) {
+              this.logger.error(
+                `Не удалось переиндексировать статью ${row.id}: ${
+                  err instanceof Error ? err.message : err
+                }`,
+              );
+            }
+          }
+        }
+
+        return JSON.stringify(row);
+      }
+
+      case 'deleteArticle': {
+        const { id } = DeleteArticleArgs.parse(args);
+
+        try {
+          await this.embeddings.deleteArticle(id);
+        } catch (e) {
+          this.logger.debug(
+            `deleteArticle: vector delete skipped — ${(e as Error).message}`,
+          );
+        }
+
+        try {
+          await this.db.article.delete({ where: { id } });
+          return JSON.stringify({ id, deleted: true });
+        } catch (e) {
+          this.logger.warn(
+            `deleteArticle ${id} failed: ${(e as Error).message}`,
+          );
+          return JSON.stringify({ id, deleted: false, error: 'NOT_FOUND' });
+        }
       }
     }
     return JSON.stringify({ error: 'unknown tool' }); // Запасной выход для неожиданных имён; без него функция может вернуться undefined.
